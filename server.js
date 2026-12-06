@@ -240,14 +240,22 @@ async function createApp({ config = loadConfig(), github = new GitHubClient(conf
                 return;
             }
             const sprintUpdate = route.match(/^\/api\/sprints\/([a-f\d-]{36})$/i);
+            const sprintBacklog = route.match(/^\/api\/sprints\/([a-f\d-]{36})\/backlog$/i);
             if (request.method === "GET" && route === "/api/sprints") {
                 json(response, 200, { sprints: sprints.list(url.searchParams.get("projectId")) });
                 return;
             }
-            if ((request.method === "POST" && route === "/api/sprints") || (request.method === "PATCH" && sprintUpdate)) {
+            if ((request.method === "POST" && (route === "/api/sprints" || sprintBacklog)) || (request.method === "PATCH" && sprintUpdate)) {
                 if (request.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") throw new AppError(415, "content_type", "Используйте application/json.");
-                const { sprint, created } = await sprints.save(await readJson(request, 65_536), sprintUpdate?.[1]);
-                json(response, created ? 201 : 200, { sprint });
+                const body = await readJson(request, 65_536);
+                if (sprintBacklog) {
+                    if (typeof body?.projectId !== "string" || !body.projectId) throw new AppError(400, "project_required", "Выберите проект.");
+                    const result = await tasks.serial(() => sprints.moveToBacklog(body.projectId, sprintBacklog[1], body.sprintRevision));
+                    json(response, 200, result);
+                } else {
+                    const { sprint, created } = await sprints.save(body, sprintUpdate?.[1]);
+                    json(response, created ? 201 : 200, { sprint });
+                }
                 return;
             }
             if (request.method === "GET" && route === "/api/projects") {

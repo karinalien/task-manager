@@ -170,6 +170,42 @@ test("sprint recommends from saved inputs and waits for an explicit confirmation
     assert.equal(f.calls.filter(({ options }) => options.method === "PATCH").length, 1);
 });
 
+test("sprint editor sends saved existing cards to Backlog without saving edits to the sprint", async () => {
+    const sprint = {
+        id: randomUUID(), revision: 3, projectId: projectA.id, name: "Первый спринт",
+        startDate: "2026-12-03", endDate: "2026-12-09", taskIds: ["a"], availability: {}
+    };
+    let cards = [task({ id: "a" }), task({ id: "b" })];
+    const f = browser(async (url, options) => {
+        if (url.startsWith("/api/sprints?")) return { sprints: [sprint] };
+        if (url.startsWith("/api/tasks?")) return { tasks: cards };
+        if (url === `/api/sprints/${sprint.id}/backlog`) {
+            assert.equal(options.method, "POST");
+            assert.deepEqual(JSON.parse(options.body), { projectId: projectA.id, sprintRevision: 3 });
+            cards = [{ ...cards[0], column: "backlog" }, cards[1]];
+            return { moved: 1, taskIds: ["a"] };
+        }
+        return [];
+    });
+    await tick();
+    await f.nodes.openSprints.listeners.click();
+    const button = f.nodes.sprintToBacklog;
+    const checkbox = f.nodes.sprintCards.children[0].children[0];
+    assert.equal(button.hidden, false);
+    assert.equal(button.disabled, false);
+    checkbox.checked = false;
+    checkbox.listeners.change();
+    assert.equal(button.disabled, true);
+    checkbox.checked = true;
+    checkbox.listeners.change();
+    f.nodes.sprintName.value = "Несохранённое название";
+    await button.listeners.click();
+    assert.equal(f.nodes.sprintName.value, "Несохранённое название");
+    assert.match(f.nodes.sprintStatus.textContent, /Перемещено карточек — 1/);
+    assert.equal(button.disabled, true);
+    assert.equal(cards[1].column, "todo");
+});
+
 test("sprint draft saves only after review, refreshes stale loads and retries the same write", async () => {
     const sprint = {
         id: randomUUID(), revision: 3, projectId: projectA.id, name: "Спринт",

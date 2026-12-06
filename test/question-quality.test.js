@@ -1,11 +1,11 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
-const { questionIssues } = require("../lib/question-quality");
+const { questionIssues, skippedOpenDecision } = require("../lib/question-quality");
 const { createLlm } = require("../lib/llm");
 const { fixture, specification } = require("./helpers");
 const grilling = { minimum: 9, maximum: 30, answered: 0 };
-const reply = (questions) => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ ...specification, questions }) } }] }));
+const reply = (questions, draft = specification) => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ ...draft, questions }) } }] }));
 const good = ["Нужно ли подтверждать удаление?", "Можно ли отменить удаление?", "Что показать после удаления последней привычки?"];
 const bad = ["Какой формат ID привычки (строка, число) и какие значения считаются валидными?", "Где хранятся привычки (в памяти, в базе данных) и какой тип хранилища используется?", "Какой HTTP-метод и путь для удаления привычки (например, DELETE /habits/{id})?"];
 
@@ -13,6 +13,11 @@ test("rejects the technical questions actually returned by Qwen and technical na
     for (const question of [...bad, "Какое имя должно быть у поля для цвета категории?", "В каком файле реализовать удаление?", "Какой фреймворк используется?", "Какую команду запуска использовать?"]) {
         assert.equal(questionIssues([question]).length, 1, question);
     }
+});
+
+test("requires questions addressed to the user rather than a list of actions", () => {
+    assert.match(questionIssues(["Определить получателей уведомления."])[0].reason, /Сформулируй вопрос/);
+    assert.deepEqual(questionIssues(["Кому отправлять уведомление?"]), []);
 });
 
 test("keeps product behavior, invalid-ID errors, field choices and user file formats", () => {
@@ -69,4 +74,50 @@ test("failed replacement preserves submitted history and never confirms a branch
     assert.equal(f.github.creates, 0);
     assert.equal(task.branch, null);
     assert.equal(calls, 3);
+});
+
+test("empty optional review can recover omitted first-round questions before branch naming", async (t) => {
+    const f = await fixture(t);
+    const input = "Добавить экспорт задач";
+    const questions = ["Какие задачи включать в выгрузку?", "В каком формате скачивать файл?", "Какие данные о задаче включить?"];
+    let calls = 0;
+    f.service.generate = createLlm({ reviewDraft: true }, { fetchFn: async (_, request) => {
+        const body = JSON.parse(request.body);
+        assert.equal(body.response_format.json_schema.name, "task_specification");
+        const user = JSON.parse(body.messages.at(-1).content);
+        assert.equal(user.grilling.minimum, 0);
+        if (++calls === 2) {
+            assert.deepEqual(user.correction.candidate.questions, []);
+            assert.deepEqual(user.correction.rejected, []);
+        }
+        return reply(calls === 1 ? [] : questions, { title: "Экспорт задач", description: input });
+    } });
+    const card = await f.service.create({
+        requestId: randomUUID(), projectId: f.project.id, title: input, grilling: true, readableBranch: true
+    });
+    assert.equal(card.state, "clarification_required");
+    assert.deepEqual(card.questions, questions);
+    assert.equal(card.branchSlug, "");
+    assert.equal(f.github.creates, 0);
+    assert.equal(calls, 2);
+});
+
+test("an explicitly open first-turn decision cannot silently become a ready card", async () => {
+    const input = "Добавить поиск задач. Пока не решили, искать по подстроке или по началу названия.";
+    const context = { grilling: { minimum: 0, maximum: 30, answered: 0 } };
+    assert.equal(skippedOpenDecision(input, [], context), true);
+    assert.equal(skippedOpenDecision("Добавить поиск задач по началу названия. Уточнения не нужны.", [], context), false);
+    assert.equal(skippedOpenDecision(input, [], { grilling: { ...context.grilling, finalize: true } }), false);
+    assert.equal(skippedOpenDecision(input, [], { grilling: { ...context.grilling, answered: 1 } }), false);
+
+    let calls = 0;
+    const generate = createLlm({ reviewDraft: false }, { fetchFn: async (_, request) => {
+        if (++calls === 2) {
+            const user = JSON.parse(JSON.parse(request.body).messages.at(-1).content);
+            assert.match(user.correction.rejected[0].reason, /решение ещё не принято/);
+        }
+        return reply([]);
+    } });
+    await assert.rejects(generate(input, context), { code: "llm_questions", message: /пропустил уточнение/ });
+    assert.equal(calls, 2);
 });
