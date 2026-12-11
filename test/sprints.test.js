@@ -209,6 +209,61 @@ test("sprint recommendations use saved hours and groups, and concurrent confirma
     assert.equal(f.github.creates, 0);
 });
 
+test("moving an existing sprint to Backlog preserves its cards, membership and other sprints", async (t) => {
+    const f = await fixture(t);
+    const projectId = f.project.id;
+    const otherProject = await f.projects.connect({ repositoryId: 202 });
+    const card = (column, fields = {}) => f.store.put({
+        id: randomUUID(), requestId: randomUUID(), projectId, title: "Задача спринта", column, ...fields
+    });
+    const active = await card("review", {
+        estimatedHours: 3, assigneeId: "karina", branch: "feat/existing",
+        pullRequest: { status: "created", number: 7 }, editRevision: 4
+    });
+    const completed = await card("done");
+    const archived = await card("progress", { archivedAt: "2026-12-03T11:00:00Z" });
+    const backlog = await card("backlog");
+    const later = await card("progress");
+
+    const app = await createApp({ config: f.config, store: f.store, github: f.github, generate: () => assert.fail("LLM called") });
+    app.server.listen(0, "127.0.0.1");
+    await once(app.server, "listening");
+    t.after(() => app.close());
+    const origin = "http://127.0.0.1:" + app.server.address().port;
+    const post = (route, body) => fetch(origin + route, {
+        method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: JSON.stringify(body)
+    });
+    async function createSprint(name, cards) {
+        const response = await post("/api/sprints", {
+            id: randomUUID(), projectId, name, startDate: "2026-12-03", endDate: "2026-12-09",
+            taskIds: cards.map(({ id }) => id), availability: { karina: 8 }
+        });
+        assert.equal(response.status, 201);
+        return (await response.json()).sprint;
+    }
+
+    const selected = await createSprint("Текущий", [active, completed, backlog, archived]);
+    const other = await createSprint("Следующий", [later]);
+    const route = `/api/sprints/${selected.id}/backlog`;
+    assert.equal((await post(route, { projectId: otherProject.id, sprintRevision: 0 })).status, 404);
+    assert.equal((await post(route, { projectId, sprintRevision: 1 })).status, 409);
+    assert.deepEqual(f.store.list({ includeArchived: true }), [active, completed, archived, backlog, later]);
+
+    const body = { projectId, sprintRevision: selected.revision };
+    const responses = await Promise.all([post(route, body), post(route, body)]);
+    assert.ok(responses.every((response) => response.status === 200));
+    const results = await Promise.all(responses.map((response) => response.json()));
+    assert.deepEqual(results.map(({ moved }) => moved).sort(), [0, 2]);
+    assert.deepEqual(results[0].taskIds, [active.id, completed.id, backlog.id]);
+    const saved = f.store.list({ includeArchived: true });
+    for (const [original, updated] of [[active, saved[0]], [completed, saved[1]]]) {
+        assert.deepEqual(updated, { ...original, column: "backlog", updatedAt: updated.updatedAt });
+    }
+    assert.deepEqual(saved.slice(2), [archived, backlog, later]);
+    assert.deepEqual(f.store.sprints(), [selected, other]);
+    assert.equal(f.github.creates + f.github.pullRequestCreates, 0);
+});
+
 test("decomposed sprint work saves atomically in Backlog and retries independently of branch creation", async (t) => {
     const f = await fixture(t);
     const other = await f.projects.connect({ repositoryId: 202 });
@@ -295,6 +350,11 @@ test("decomposed sprint work saves atomically in Backlog and retries independent
     assert.deepEqual(selected.taskIds, [...taskIds, spare.id].sort());
     assert.equal(selected.revision, 1);
     assert.equal(f.github.creates, 0);
+    const { task: manuallyAssigned } = await json(await send("/api/tasks/" + cards[0].id, {
+        expectedRevision: 0, assigneeId: "sofia"
+    }, "PATCH"), 200);
+    assert.equal(manuallyAssigned.assigneeId, "sofia");
+    assert.equal(manuallyAssigned.branch, null);
     const branchPath = "/api/tasks/" + cards[0].id + "/confirm";
     const { task } = await json(await send(branchPath, {}), 200);
     assert.equal(task.state, "branch_created");

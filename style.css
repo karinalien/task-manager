@@ -199,6 +199,7 @@
 .sprint-dates .draft-field { margin: 0 0 16px; }
 .sprint-card-group { min-width: 0; margin: 0 0 14px; padding: 8px 12px; border: 1px solid var(--rose-border); border-radius: 8px; font-size: 13px; }
 #sprintCards, #sprintAvailability { max-height: 210px; overflow: auto; }
+#sprintToBacklog { max-width: 100%; margin-top: 8px; white-space: normal; }
 .sprint-card { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; overflow-wrap: anywhere; }
 .sprint-card input { flex-shrink: 0; margin-top: 2px; }
 .sprint-hours-hint { margin: 0 0 6px; color: var(--muted); font-size: 12px; }

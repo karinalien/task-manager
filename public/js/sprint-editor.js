@@ -10,6 +10,7 @@ function setupSprintEditor({ byId, api, element, currentProject, refreshBoard, o
     const workload = byId("sprintWorkload");
     const fields = byId("sprintFields");
     const status = byId("sprintStatus");
+    const backlogButton = byId("sprintToBacklog");
     const assignment = byId("sprintAssignment");
     const assignmentTask = byId("sprintAssignmentTask");
     const assignmentEmployee = byId("sprintAssignmentEmployee");
@@ -90,11 +91,20 @@ function setupSprintEditor({ byId, api, element, currentProject, refreshBoard, o
             .map(([id, { input }]) => [id, input.valueAsNumber]));
     }
 
+    function hasSavedCards(state) {
+        return state.sprint?.taskIds.length === state.selected.size &&
+            state.sprint.taskIds.every((id) => state.selected.has(id));
+    }
+
+    function renderBacklogAction(state) {
+        backlogButton.hidden = !state.sprint?.taskIds.length;
+        backlogButton.disabled = state.saving || !hasSavedCards(state) ||
+            !state.tasks.some((task) => state.selected.has(task.id) && task.column !== "backlog");
+    }
+
     function hasSavedPlanningInputs(state) {
         const sprint = state.sprint;
-        if (!sprint || sprint.startDate !== start.value || sprint.endDate !== end.value ||
-            sprint.taskIds.length !== state.selected.size ||
-            sprint.taskIds.some((id) => !state.selected.has(id))) return false;
+        if (!hasSavedCards(state) || sprint.startDate !== start.value || sprint.endDate !== end.value) return false;
         const hours = Object.entries(enteredHours(state));
         const savedHours = sprint.availability || {};
         return hours.length === Object.keys(savedHours).length && hours.every(([id, value]) => savedHours[id] === value);
@@ -174,6 +184,7 @@ function setupSprintEditor({ byId, api, element, currentProject, refreshBoard, o
                 else state.selected.delete(task.id);
                 renderWorkload(state);
                 renderAssignment(state);
+                renderBacklogAction(state);
             });
             label.appendChild(checkbox);
             label.appendChild(element("span", "", task.title));
@@ -181,6 +192,7 @@ function setupSprintEditor({ byId, api, element, currentProject, refreshBoard, o
         }
         renderAvailability(state);
         renderAssignment(state);
+        renderBacklogAction(state);
     }
 
     byId("openSprints").addEventListener("click", async () => {
@@ -222,6 +234,37 @@ function setupSprintEditor({ byId, api, element, currentProject, refreshBoard, o
         const state = view;
         if (!isCurrent(state) || state.saving || !hasSavedPlanningInputs(state)) return;
         return openSprintPlan({ projectId: state.projectId, sprintId: state.sprint.id, parent: dialog, opener: batchButton });
+    });
+    backlogButton.addEventListener("click", async () => {
+        const state = view;
+        if (!isCurrent(state) || state.saving || backlogButton.hidden || backlogButton.disabled) return;
+        state.saving = true;
+        picker.disabled = true;
+        fields.disabled = true;
+        status.textContent = "Перемещаем карточки в Backlog…";
+        try {
+            const { moved, taskIds } = await api("/api/sprints/" + encodeURIComponent(state.sprint.id) + "/backlog", {
+                method: "POST",
+                body: JSON.stringify({ projectId: state.projectId, sprintRevision: state.sprint.revision })
+            });
+            if (isCurrent(state)) {
+                const movedIds = new Set(taskIds);
+                state.tasks = state.tasks.map((task) => movedIds.has(task.id) ? { ...task, column: "backlog" } : task);
+                renderWorkload(state);
+                renderAssignment(state);
+                status.textContent = moved ? `Перемещено карточек — ${moved}.` : "Карточки уже в Backlog.";
+            }
+            if (currentProject()?.id === state.projectId) await refreshBoard({ background: true }).catch(() => {});
+        } catch (error) {
+            if (isCurrent(state)) status.textContent = error.message;
+        } finally {
+            state.saving = false;
+            if (isCurrent(state)) {
+                picker.disabled = false;
+                fields.disabled = false;
+                renderBacklogAction(state);
+            }
+        }
     });
     assignmentTask.addEventListener("change", () => resetAssignment(view));
     assignmentEmployee.addEventListener("change", () => {
