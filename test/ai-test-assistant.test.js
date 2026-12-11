@@ -15,14 +15,17 @@ const passed = { cases: [
 ] };
 const failed = { cases: [{ name: "Неверное ожидание", values: [2, 4], expected: 2 }] };
 
-test("card test preview checks pinned files, rejects paths, and applies only confirmed passing tests", async (t) => {
+test("a Tests card previews pinned files and applies only confirmed passing tests on its generated branch", async (t) => {
     const f = await fixture(t);
-    const branch = "chore/test-average";
-    const task = await f.store.put({
-        id: randomUUID(), requestId: randomUUID(), title: "Тесты для среднего", column: "todo",
-        projectId: f.project.id, repositoryId: f.project.repositoryId, installationId: f.project.installationId,
-        baseBranch: "main", branch, state: "branch_created"
+    const draft = await f.service.create({
+        requestId: randomUUID(), projectId: f.project.id, title: "Тесты для среднего",
+        type: "tests", readableBranch: true, useAi: false
     });
+    const task = await f.service.confirm(draft.id, {
+        title: draft.title, description: draft.description, draftRevision: draft.draftRevision, branchSlug: "test-average"
+    });
+    const { branch } = task;
+    assert.equal(branch, `test/test-average-${task.id.slice(0, 8)}`);
     const source = await readFile(path.join(demoDir, "average.cjs"), "utf8");
     const baseline = await readFile(path.join(demoDir, "average.cases.json"), "utf8");
     const checker = await readFile(path.join(demoDir, "check.cjs"), "utf8");
