@@ -168,7 +168,7 @@
 #taskDialog .confirm-task { background: var(--accent); border-color: var(--accent); color: white; margin: 8px 0; }
 .task-edit-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 
-#decompositionDialog, #sprintDialog, #sprintPlanDialog {
+#decompositionDialog, #sprintDialog, #sprintPlanDialog, #testAssistantDialog {
     width: min(690px, calc(100% - 24px));
     max-height: calc(100dvh - 24px);
     padding: clamp(14px, 4vw, 24px);
@@ -178,8 +178,16 @@
     background: var(--surface-white);
     color: var(--text);
 }
-#decompositionDialog::backdrop, #sprintDialog::backdrop, #sprintPlanDialog::backdrop { background: rgb(40 14 23 / 38%); }
-#decompositionDialog .task-dialog-header, #sprintDialog .task-dialog-header, #sprintPlanDialog .task-dialog-header { flex-direction: row; align-items: center; margin-bottom: 12px; }
+#decompositionDialog::backdrop, #sprintDialog::backdrop, #sprintPlanDialog::backdrop, #testAssistantDialog::backdrop { background: rgb(40 14 23 / 38%); }
+#decompositionDialog .task-dialog-header, #sprintDialog .task-dialog-header, #sprintPlanDialog .task-dialog-header, #testAssistantDialog .task-dialog-header { flex-direction: row; align-items: center; margin-bottom: 12px; }
+.test-preview-text {
+    max-height: 220px;
+    overflow: auto;
+    padding: 12px;
+    background: var(--surface);
+    border: 1px solid var(--rose-border);
+    border-radius: 6px;
+}
 #closeDecomposition, #closeSprints { flex-shrink: 0; }
 #decompositionStatus, #decompositionNote { font-size: 12px; line-height: 1.55; }
 #decompositionStatus:empty { display: none; }

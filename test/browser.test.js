@@ -53,7 +53,7 @@ function browser(handler, draft = null, page = "index", search = "", session = n
         }
     });
     if (page === "index") {
-        for (const file of ["task-decomposition.js", "sprint-editor.js", "sprint-plan.js"]) {
+        for (const file of ["task-decomposition.js", "sprint-editor.js", "sprint-plan.js", "test-assistant.js"]) {
             vm.runInContext(fs.readFileSync(require.resolve("../public/js/" + file), "utf8"), context);
         }
     }
@@ -61,6 +61,45 @@ function browser(handler, draft = null, page = "index", search = "", session = n
     return { nodes, storage, session, context, calls, intervals };
 }
 const task = (patch = {}) => ({ ...specification, branch: "feat/example", projectId: projectA.id, repository: projectA.fullName, id: "task-1", column: "todo", state: "branch_created", branchUrl: "https://github.com/example/books/tree/feat/example", ...patch });
+
+test("the test assistant restores a proposal and disables discard after an uncertain GitHub write", async () => {
+    const saved = {
+        id: "test-proposal", head: "a".repeat(40), branch: "feat/example", diff: "+Новый тест",
+        check: { status: "passed", output: "Тесты прошли" }
+    };
+    let proposal = null;
+    const f = browser(async (url, options) => {
+        if (url.startsWith("/api/tasks?")) return { tasks: [task()] };
+        if (url.includes("/test-assistant/proposal?")) return { proposal };
+        if (url.endsWith("/test-assistant/preview")) {
+            proposal = saved;
+            return proposal;
+        }
+        if (url.endsWith("/test-assistant/decide")) {
+            assert.equal(JSON.parse(options.body).action, "apply");
+            proposal = { ...proposal, applyUncertain: true };
+            return { __status: 409, error: { code: "test_commit_unknown", message: "Подтвердите повторно." } };
+        }
+        return [];
+    });
+    await tick();
+    f.nodes.todo.children[0].children[0].listeners.click();
+    const open = f.nodes.taskDialogContent.children.find((child) => child.textContent === "Проверка функции");
+    await open.listeners.click();
+    await f.nodes.testAssistantForm.listeners.submit({ preventDefault() {} });
+    assert.equal(f.nodes.testAssistantDiff.textContent, saved.diff);
+    f.nodes.closeTestAssistant.listeners.click();
+    f.nodes.testAssistantDialog.listeners.close();
+
+    await open.listeners.click();
+    assert.equal(f.nodes.testAssistantPreview.hidden, false);
+    assert.equal(f.nodes.testAssistantDiff.textContent, saved.diff);
+    assert.equal(f.nodes.testAssistantOutput.textContent, saved.check.output);
+    assert.equal(f.nodes.applyTests.disabled, false);
+    await f.nodes.applyTests.listeners.click();
+    assert.equal(f.nodes.discardTests.disabled, true);
+    assert.equal(f.nodes.applyTests.textContent, "Повторить подтверждение");
+});
 
 test("sprint workload tracks selected unfinished cards and edited hours without saving", async () => {
     const sprint = {

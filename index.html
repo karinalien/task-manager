@@ -203,12 +203,37 @@
     <button id="retrySprintPlan" class="btn light" type="button" hidden>Пересчитать план</button>
     <button id="confirmSprintPlan" class="btn primary" type="button" disabled>Подтвердить план</button>
 </dialog>
+<dialog id="testAssistantDialog" aria-labelledby="testAssistantTitle">
+    <div class="task-dialog-header">
+        <h2 id="testAssistantTitle">Выберите файлы</h2>
+        <button id="closeTestAssistant" class="btn light" type="button">Закрыть</button>
+    </div>
+    <form id="testAssistantForm">
+        <fieldset class="sprint-card-group">
+            <legend>Учебная функция среднего</legend>
+            <div class="sprint-card"><label><input id="testAssistantSource" type="checkbox" value="examples/ai-test-demo/average.cjs"> Исходник average.cjs</label></div>
+            <div class="sprint-card"><label><input id="testAssistantCases" type="checkbox" value="examples/ai-test-demo/average.cases.json"> Сценарии average.cases.json</label></div>
+        </fieldset>
+        <button id="generateTests" class="btn primary" type="submit">Сгенерировать тесты</button>
+    </form>
+    <p id="testAssistantStatus" role="status" aria-live="polite"></p>
+    <div id="testAssistantPreview" hidden>
+        <h3>Предлагаемые изменения</h3>
+        <pre id="testAssistantDiff" class="test-preview-text"></pre>
+        <h3>Результат проверки</h3>
+        <pre id="testAssistantOutput" class="test-preview-text"></pre>
+        <button id="applyTests" class="btn primary" type="button">Записать в ветку</button>
+        <button id="discardTests" class="btn light" type="button">Отклонить</button>
+    </div>
+    <a id="testAssistantCommit" target="_blank" rel="noopener noreferrer" hidden>Открыть коммит</a>
+</dialog>
 <script src="/js/employee-options.js"></script>
 <script src="/js/task-work-status.js"></script>
 <script src="/js/decomposition-draft.js"></script>
 <script src="/js/task-decomposition.js"></script>
 <script src="/js/sprint-editor.js"></script>
 <script src="/js/sprint-plan.js"></script>
+<script src="/js/test-assistant.js"></script>
 <script src="script.js"></script>
 </body>
 </html>

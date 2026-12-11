@@ -18,6 +18,7 @@ const { openDatabase } = require("./lib/database");
 const { Workspace } = require("./lib/workspace");
 const { workloads, assignmentPreview, validateRecommended } = require("./lib/planning");
 const { decompositionInput, validateDecomposition } = require("./lib/decomposition");
+const { TestAssistant } = require("./lib/test-assistant");
 
 const assets = new Map([
     ["/", ["index.html", "text/html; charset=utf-8"]],
@@ -34,6 +35,7 @@ assets.set("/js/decomposition-draft.js", ["public/js/decomposition-draft.js", "t
 assets.set("/js/task-decomposition.js", ["public/js/task-decomposition.js", "text/javascript; charset=utf-8"]);
 assets.set("/js/sprint-plan.js", ["public/js/sprint-plan.js", "text/javascript; charset=utf-8"]);
 assets.set("/js/sprint-editor.js", ["public/js/sprint-editor.js", "text/javascript; charset=utf-8"]);
+assets.set("/js/test-assistant.js", ["public/js/test-assistant.js", "text/javascript; charset=utf-8"]);
 assets.set("/js/app.js", ["public/js/app.js", "text/javascript; charset=utf-8"]);
 assets.set("/css/style.css", ["public/css/style.css", "text/css; charset=utf-8"]);
 
@@ -76,7 +78,8 @@ async function createApp({ config = loadConfig(), github = new GitHubClient(conf
         const pullRequests = new PullRequestService(tasks, projects);
         const sprints = new SprintService(scopedStore, projects, () => workspace.employees());
         const codeReview = new CodeReviewService({ tasks, projects, generate, database, workspace, store: scopedStore });
-        return { store: scopedStore, projects, tasks, pullRequests, sprints, codeReview, githubConfig };
+        const testAssistant = new TestAssistant(tasks, projects, generate);
+        return { store: scopedStore, projects, tasks, pullRequests, sprints, codeReview, testAssistant, githubConfig };
     }
     try {
         database = openDatabase(path.join(config.dataDir, "task-manager.sqlite"));
@@ -146,7 +149,7 @@ async function createApp({ config = loadConfig(), github = new GitHubClient(conf
             }
             const username = route.startsWith("/api/") ? auth.require(request) : null;
             const privateBoard = Boolean(secondary && username === sofiaUsername);
-            const { store: scopedStore, tasks, projects, pullRequests, sprints, codeReview, githubConfig } = privateBoard ? secondary : primary;
+            const { store: scopedStore, tasks, projects, pullRequests, sprints, codeReview, testAssistant, githubConfig } = privateBoard ? secondary : primary;
             if (request.method === "GET" && assets.has(route)) {
                 const [file, type] = assets.get(route);
                 const content = await fs.readFile(path.join(config.root, file));
@@ -280,10 +283,16 @@ async function createApp({ config = loadConfig(), github = new GitHubClient(conf
             const pullRequestRetry = route.match(/^\/api\/tasks\/([a-f\d-]{36})\/pull-request\/retry$/i);
             const reviewRetry = route.match(/^\/api\/tasks\/([a-f\d-]{36})\/review\/retry$/i);
             const planningPreview = route.match(/^\/api\/tasks\/([a-f\d-]{36})\/assignment-preview$/i);
+            const testAction = route.match(/^\/api\/tasks\/([a-f\d-]{36})\/test-assistant\/(preview|decide)$/i);
+            const testProposal = route.match(/^\/api\/tasks\/([a-f\d-]{36})\/test-assistant\/proposal$/i);
+            if (request.method === "GET" && testProposal) {
+                json(response, 200, { proposal: await testAssistant.current(testProposal[1], url.searchParams.get("projectId")) });
+                return;
+            }
             const taskUpdate = route.match(/^\/api\/tasks\/([a-f\d-]{36})$/i);
             const projectMutation = request.method === "POST" && ["/api/projects", "/api/github/repositories/resolve"].includes(route);
             const employeeMutation = (request.method === "POST" && route === "/api/employees") || (request.method === "PATCH" && employee);
-            if ((request.method === "POST" && planningPreview) || employeeMutation || (request.method === "POST" && (route === "/api/tasks" || confirm || clarify || retry || move || archive || pullRequestRetry || reviewRetry || projectMutation)) ||
+            if ((request.method === "POST" && (planningPreview || testAction)) || employeeMutation || (request.method === "POST" && (route === "/api/tasks" || confirm || clarify || retry || move || archive || pullRequestRetry || reviewRetry || projectMutation)) ||
                 (request.method === "PATCH" && (projectUpdate || taskUpdate))) {
                 if ((request.headers.origin && request.headers.origin !== origin) ||
                     ["cross-site", "same-site"].includes(request.headers["sec-fetch-site"])) {
@@ -294,6 +303,12 @@ async function createApp({ config = loadConfig(), github = new GitHubClient(conf
                 }
                 const body = await readJson(request, employeeMutation ? 196_608 : 16_384);
                 if (!body || typeof body !== "object" || Array.isArray(body)) throw new AppError(400, "body", "Ожидался JSON-объект.");
+                if (testAction) {
+                    const [, taskId, operation] = testAction;
+                    const result = operation.toLowerCase() === "preview" ? await testAssistant.preview(taskId, body) : await testAssistant.decide(taskId, body);
+                    json(response, 200, result);
+                    return;
+                }
                 if (planningPreview) {
                     const task = tasks.findActive(planningPreview[1]);
                     if (!body.projectId || task.projectId !== body.projectId) throw new AppError(400, "task_project", "Задача не принадлежит выбранному проекту.");

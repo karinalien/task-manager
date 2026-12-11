@@ -49,14 +49,16 @@ function element(tag, className, text) {
 
 async function api(url, options = {}) {
     let response;
-    const decomposition = url === "/api/ai/decompose";
+    const loadingProposal = url.includes("/test-assistant/proposal?");
+    const aiPreview = loadingProposal || url === "/api/ai/decompose" || url.endsWith("/test-assistant/preview");
     // One draft call (configured up to 600s), optional naming (up to 45s), and repository checks.
-    const generating = options.method === "POST" && (url === "/api/tasks" || decomposition || /\/(?:clarify|branch\/retry|review\/retry)$/.test(url));
+    const generating = loadingProposal || (options.method === "POST" &&
+        (url === "/api/tasks" || aiPreview || /\/(?:clarify|branch\/retry|review\/retry)$/.test(url)));
     try {
         response = await fetch(url, { ...options, headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(generating ? 720_000 : 240_000) });
-    } catch { throw new Error(decomposition ? "Нет ответа сервера. Попробуйте ещё раз." : "Нет ответа сервера. Обновите доску перед повтором: операция могла завершиться."); }
+    } catch { throw new Error(aiPreview ? "Нет ответа сервера. Попробуйте ещё раз." : "Нет ответа сервера. Обновите доску перед повтором: операция могла завершиться."); }
     let data;
-    try { data = await response.json(); } catch { throw new Error(decomposition ? "Сервер вернул непонятный ответ. Попробуйте ещё раз." : "Сервер вернул непонятный ответ. Обновите доску."); }
+    try { data = await response.json(); } catch { throw new Error(aiPreview ? "Сервер вернул непонятный ответ. Попробуйте ещё раз." : "Сервер вернул непонятный ответ. Обновите доску."); }
     if (response.status === 401) location.assign("/login");
     if (!response.ok) {
         const error = new Error(data.error?.message || `Ошибка HTTP ${response.status}`);
@@ -522,6 +524,13 @@ function renderTaskDetails() {
         details.appendChild(list);
     }
     content.appendChild(details);
+    if (task.projectId && task.branch && task.state === "branch_created" && !editingConfirmed) {
+        const tests = element("button", "", "Проверка функции");
+        tests.type = "button";
+        tests.disabled = busy || currentProject()?.archived === true;
+        tests.addEventListener("click", () => openTestAssistant(task));
+        content.appendChild(tests);
+    }
     if ((task.branch || task.confirmedAt) && !task.legacyUnlinked && !editingConfirmed) {
         const edit = element("button", "", "Редактировать карточку");
         edit.disabled = busy || currentProject()?.archived === true;
@@ -931,6 +940,7 @@ const openSprintPlan = setupSprintPlan({
 });
 setupTaskDecomposition({ byId, api, element, currentProject, taskInput, groups: EmployeeOptions.groups, openSprintPlan });
 setupSprintEditor({ byId, api, element, currentProject, refreshBoard, openSprintPlan });
+const openTestAssistant = setupTestAssistant({ byId, api });
 
 toggleTaskComposer.addEventListener("click", () => {
     const open = taskComposer.hidden;
